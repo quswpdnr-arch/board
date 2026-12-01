@@ -2772,10 +2772,10 @@ function musinsaSalesParse(rows, hi){
 let xlsxLib = null;
 function loadXlsx(){ if(window.XLSX) return Promise.resolve(window.XLSX); if(xlsxLib) return xlsxLib;
   xlsxLib = new Promise((ok, no)=>{ const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; sc.onload = ()=>ok(window.XLSX); sc.onerror = ()=>{ xlsxLib = null; no(new Error('엑셀 읽기 도구를 못 불러왔어요')); }; document.head.appendChild(sc); }); return xlsxLib; }
-function readUpload(f, cb){
+function readUpload(f, cb, pick){
   const fr = new FileReader();
   if(/\.xlsx?$/i.test(f.name)){
-    fr.onload = async () => { try{ const X = await loadXlsx(); const wb = X.read(new Uint8Array(fr.result), {type:'array', cellDates:false}); const ws = wb.Sheets[wb.SheetNames[0]];
+    fr.onload = async () => { try{ const X = await loadXlsx(); const wb = X.read(new Uint8Array(fr.result), {type:'array', cellDates:false}); const sn = (pick && pick(wb, X)) || wb.SheetNames[0]; const ws = wb.Sheets[sn];
       const rows = X.utils.sheet_to_json(ws, {header:1, raw:false, defval:''}); cb(rows.map(r=>r.map(c=>String(c==null?'':c).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n')); }catch(e){ toast(e.message||'엑셀 파일을 읽지 못했어요 · CSV로 저장하거나 복사해 붙여넣어 주세요'); } };
   } else fr.onload = () => { const buf = fr.result; let text; try{ text = new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ text = new TextDecoder('euc-kr').decode(buf); } cb(text.replace(/^\ufeff/,'')); };
   fr.readAsArrayBuffer(f);
@@ -4562,7 +4562,7 @@ document.addEventListener('change', e => {
     else rvQuick(b, {st:v}, '노출 상태 '+(x.auto?'(자동) ':'')+x.st+' → '+v); }
   if(t.id==='rvsKind'){ S.rvs = {kind:t.value}; rvSalesModal(); }
   if(t.id==='rviFile' && t.files && t.files[0]){ const f = t.files[0]; const fr = new FileReader(); fr.onload = () => { const buf = fr.result; let text; try{ text = new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ text = new TextDecoder('euc-kr').decode(buf); } text = text.replace(/^\ufeff/,''); const ta = document.getElementById('rviT'); if(ta) ta.value = text; rviRun(text); }; fr.readAsArrayBuffer(f); t.value=''; return; }
-  if(t.id==='dzFile' && t.files && t.files[0]){ const f = t.files[0]; readUpload(f, text=>dzRun(text, f.name)); t.value = ''; }
+  if(t.id==='dzFile' && t.files && t.files[0]){ const f = t.files[0]; readUpload(f, text=>dzRun(text, f.name), (wb, X)=> wb.SheetNames.find(n=>/KNOWN|노운/i.test(n)) || wb.SheetNames.find(n=>{ const ws = wb.Sheets[n]; const r = X.utils.sheet_to_json(ws, {header:1, raw:false, defval:'', range:0}).slice(0,6); return r.some(row=>row.some(c=>/품절\/단종/.test(String(c)))); })); t.value = ''; }   // 여러 탭 엑셀이면 KNOWN BETTER 리오더 탭
   if(t.dataset && t.dataset.dz && S.dzIn){ S.dzIn.sel = S.dzIn.sel || {}; S.dzIn.sel[t.dataset.dz] = t.checked; const y = window.scrollY; render(); window.scrollTo(0, y); }
   if(t.id==='shopFile' && t.files && t.files[0]){ const f = t.files[0]; readUpload(f, text=>shopRun(text, f.name)); t.value = ''; }
   if(t.id==='offFile' && t.files && t.files[0]){
