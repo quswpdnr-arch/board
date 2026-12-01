@@ -749,6 +749,7 @@ table.mcard tr.shrow{display:none}
 .factbl{width:100%}.factbl tbody tr{cursor:pointer}.factbl tbody tr:hover td{background:var(--bg)}.factbl td,.factbl th{white-space:nowrap}.factbl td small{margin-left:2px;font-size:11px;color:var(--muted)}.factbl td.num small{display:inline}
 .factbl .fbar{width:34%;min-width:160px}.factbl .fbar .tr{display:flex;height:10px;border-radius:5px;background:var(--sunk);overflow:hidden}.factbl .fbar .fi{display:block;height:100%;background:var(--accent)}.factbl .fbar .fi.late{background:var(--bad)}
 @media (max-width:640px){.factbl .fbar{min-width:90px}.factbl td:nth-child(4),.factbl td:nth-child(7),.factbl td:nth-child(9),.factbl td:nth-child(10){display:none!important}}
+.dzl{display:grid;gap:2px;max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px}.dzr{display:flex;gap:6px;align-items:baseline;font-size:12.5px;padding:3px 0;cursor:pointer;flex-wrap:wrap}.dzr input{margin:0}
 </style>
 
 <script>(function(){ var t='light'; try{ t = localStorage.getItem('kb_theme') || 'light'; }catch(e){} document.documentElement.setAttribute('data-theme', t); })();</script>
@@ -835,7 +836,7 @@ const REASONS = ['공장 일정 확인','원단 수급 지연','공장 생산 �
 // ---------- state ----------
 let DB = null, RAWDB = null, USER = null, MYID = null, dbState = 'connecting';
 function brandDB(raw){ if(BRAND==='kb' || BRAND==='all') return raw; const P = p => /^(members|users)(\/|$)/.test(p) ? p : 'brands/'+BRAND+'/'+p; return {collection: p => raw.collection(P(p)), doc: p => raw.doc(P(p))}; }
-let newProds = {}, newOrds = {}, ovr = {}, logs = [], facDocs = {}, fchgs = [], pfixDocs = {}, stockDoc = null, offDoc = null, salesOffDoc = null, shopDoc = null;
+let newProds = {}, newOrds = {}, ovr = {}, logs = [], facDocs = {}, fchgs = [], pfixDocs = {}, stockDoc = null, offDoc = null, salesOffDoc = null, shopDoc = null, dzDoc = null;
 let PRODS, ORDERS, BYID, FACTORIES;
 const S = {
   tab: 'home',
@@ -1090,6 +1091,7 @@ async function initCaps(){
   DB.doc('sales/offline').onSnapshot(d => { salesOffDoc = d.exists ? d.data() : null; lightRefresh(); }, ()=>{});
   DB.doc('stock/offline').onSnapshot(d => { offDoc = d.exists ? d.data() : null; refresh(); }, ()=>{});
   DB.doc('stock/shop').onSnapshot(d => { shopDoc = d.exists ? d.data() : null; refresh(); }, ()=>{});
+  DB.doc('stock/dz').onSnapshot(d => { dzDoc = d.exists ? d.data() : null; lightRefresh(); }, ()=>{});
   DB.doc('cfg/upd').onSnapshot(d => { updDoc = d.exists ? d.data() : null; lightRefresh(); }, ()=>{});
   DB.doc('cfg/fackeep').onSnapshot(d => { facKeep = d.exists ? (d.data().items||{}) : {}; refresh(); }, ()=>{});
   if(BRAND==='tid') DB.doc('stock/offro').onSnapshot(d => { offroDoc = d.exists ? d.data() : null; refresh(); }, ()=>{});
@@ -1157,6 +1159,7 @@ function updList(){
   if(offDoc) add('오프라인 재고', offDoc, 'off');
   if(shopDoc) add('매장 재고', shopDoc, 'shop');
   add('리오더', (updDoc&&updDoc.ro) || (BRAND==='tid'?offroDoc:null), 'sync');
+  if(dzDoc) add('단종 시트', dzDoc, 'dz');
   return U;
 }
 // 헤더 오른쪽 작은 '데이터' 버튼 · 누르면 데이터별 마지막 업데이트 시각 · 담당자 (모든 화면 공통)
@@ -1649,6 +1652,7 @@ function viewReg(){
   if(R.mode==='plist' || R.mode==='stock'){ R.mode = 'sm'; m += smHtml(); }
   if(R.mode==='off') m += regOff();
   if(R.mode==='shop') m += regShop();
+  if(R.mode==='dz') m += regDz();
   if(R.mode==='rvimp') m += regRvImp();
   if(R.mode==='new') m += regNew();
   if(R.mode==='pr') m += recvByProd();
@@ -2387,6 +2391,7 @@ const REG_MENU = [
     {k:'off', t:'오프라인 재고', d:'매장(오프라인) 재고를 바코드 · 수량으로 따로 입력', perm:['stock']},
     {k:'shop', t:'매장 재고 (지점별)', d:'지점별 매장 재고 파일 올리기 (지점마다 디피 1장 제외)', perm:['stock'], brand:'tid'},
     {k:'shop', t:'무신사 매장 재고', d:'무신사 오프라인 매장 재고 파일 (바코드 · 가용)', perm:['stock'], brand:'frv'},
+    {k:'dz', t:'단종 확인 시트', d:'단종 시트 붙여넣기 · 새로 단종된 상품만 노출 상태를 단종으로', perm:['resv'], brand:'kb'},
     {k:'new', t:'직접 입력', d:'상품 정보와 컬러별 바코드 · 초두 수량 입력', perm:['reg']}]},
   {k:'log', t:'변경 이력', d:'누가 언제 무엇을 바꿨는지', subs:[{k:'log', t:'변경 이력', d:''}]},
   {k:'team', t:'팀원 · 권한', d:'관리자 전용', admin:true, subs:[{k:'team', t:'팀원 · 권한', d:''}]}
@@ -2774,6 +2779,59 @@ function readUpload(f, cb){
       const rows = X.utils.sheet_to_json(ws, {header:1, raw:false, defval:''}); cb(rows.map(r=>r.map(c=>String(c==null?'':c).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n')); }catch(e){ toast(e.message||'엑셀 파일을 읽지 못했어요 · CSV로 저장하거나 복사해 붙여넣어 주세요'); } };
   } else fr.onload = () => { const buf = fr.result; let text; try{ text = new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ text = new TextDecoder('euc-kr').decode(buf); } cb(text.replace(/^\ufeff/,'')); };
   fr.readAsArrayBuffer(f);
+}
+// 단종 확인 시트 (노운베러): 바코드 · 상품명 · 옵션 · 품절/단종/차수 · 작지명 · 공장명 · 온라인 잔여량 (A~G열)
+// 지난번에 넣은 시트와 비교해 '새로 단종'된 바코드만 노출 상태를 단종으로 (기존 단종은 건드리지 않음 · 원하면 따로 체크)
+function dzParse(text){
+  const delim = text.indexOf('\t')>=0 ? '\t' : ',';
+  const rows = parseDelim(text, delim).map(r=>r.map(x=>unwrapX(String(x||'').trim())));
+  let hi = rows.findIndex(r=>r.some(x=>/^바코드/.test(x)) && r.some(x=>/단종/.test(x)));
+  let ib = 0, ist = 3;
+  if(hi>=0){ ib = rows[hi].findIndex(x=>/^바코드/.test(x)); ist = rows[hi].findIndex(x=>/단종/.test(x)); } else hi = -1;
+  const dz = new Set(), seen = new Set(); let n = 0;
+  for(const r of rows.slice(hi+1)){ const b = normBc(r[ib]); if(!/^1-\d{10}$/.test(b)) continue; n++; seen.add(b); if(/단종/.test(r[ist]||'')) dz.add(b); }
+  if(!n) return {err:'바코드(A열)와 품절/단종(D열)이 있는 줄을 찾지 못했어요. 머리글 줄부터 같이 복사하거나 A~G열을 그대로 붙여넣어 주세요.'};
+  const prev = dzDoc && dzDoc.items ? dzDoc.items : null;
+  const byB = new Map(); for(const p of PRODS.values()){ if(p.b) byB.set(p.b, p); for(const ob of p.origBs) byB.set(ob, p); }
+  const fresh = [], old = [], undz = []; let already = 0, notIn = 0;
+  for(const b of dz){ const p = byB.get(b); if(!p){ notIn++; continue; } const cur = rvOf(p.b).st || '';
+    if(cur==='단종'){ already++; continue; }
+    (prev && !prev[b] ? fresh : old).push({b:p.b, p, cur}); }
+  if(prev) for(const b of Object.keys(prev)) if(!dz.has(b) && seen.has(b) && byB.has(b)) undz.push(byB.get(b));
+  return {n, dzN:dz.size, dz:[...dz], fresh, old, already, notIn, undz, first:!prev};
+}
+function regDz(){
+  const X = S.dzIn || {}; const R = X.res;
+  const cur = dzDoc && dzDoc.at ? '지금 보드: 단종 '+nf(Object.keys(dzDoc.items||{}).length)+'개 · '+fmtD(String(dzDoc.at).slice(0,10)).slice(0,5)+' '+String(new Date(dzDoc.at).toTimeString()).slice(0,5)+(dzDoc.by?' '+esc(who(dzDoc.by)):'') : '아직 넣은 단종 시트가 없어요';
+  const sel = X.sel || {};
+  const row = (x, on) => '<label class="dzr"><input type="checkbox" data-dz="'+esc(x.b)+'"'+(on?' checked':'')+'><b>'+esc(x.p.n||x.p.en)+'</b> '+esc(x.p.opt)+' <span class="mono muted">'+esc(x.b)+'</span> <span class="muted">· 지금 '+esc(x.cur||'자동')+'</span></label>';
+  let h = '<div class="sec"><div class="sechead"><h2>단종 확인 시트</h2><span class="sub">'+cur+'</span></div><div class="panel pad step">'+
+    '<p class="note" style="margin:0">단종 확인 시트(KNOWN BETTER 리오더 탭)를 <b>머리글 줄부터</b> 복사해 붙여넣거나 파일로 올리세요. 양이 많으면 <b>A~G열</b>(바코드 · 상품명 · 옵션내용 · 품절/단종/차수 · 작지명 · 공장명 · 온라인 잔여량)만 복사해도 돼요.</p>'+
+    '<p class="note" style="margin:0">지난번에 넣은 시트와 비교해서 <b>새로 단종이 입력된 상품만</b> 예약배송 노출 상태를 <b>단종</b>으로 바꿔요. 이미 있던 단종이나 다른 상태는 그대로 둬요.</p>'+
+    '<textarea id="dzT" rows="4" placeholder="바코드&#9;상품명&#9;옵션내용&#9;품절/단종/차수&#9;작지명&#9;공장명&#9;온라인 잔여량">'+esc(X.text||'')+'</textarea>'+
+    '<div class="filters"><button class="btn pri" data-act="dzCheck">바뀐 내용 확인</button><label class="btn" for="dzFile" style="cursor:pointer">파일 올리기</label><input type="file" id="dzFile" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden>'+(X.fileName?'<span class="note">'+esc(X.fileName)+'</span>':'')+'</div>'+
+    (X.err ? '<p class="note" style="margin:0;color:var(--bad)">'+esc(X.err)+'</p>' : '')+
+    (R ? '<div class="stats"><span>읽은 줄 <b>'+nf(R.n)+'</b></span><span>시트 단종 <b>'+nf(R.dzN)+'</b></span><span>새로 단종 <b style="color:var(--bad)">'+nf(R.fresh.length)+'</b></span><span>이미 단종 <b>'+nf(R.already)+'</b></span>'+(R.old.length?'<span>예전부터 시트 단종인데 보드는 다른 상태 <b>'+nf(R.old.length)+'</b></span>':'')+(R.notIn?'<span>보드에 없는 바코드 <b>'+nf(R.notIn)+'</b></span>':'')+'</div>'+
+      (R.first ? '<p class="note" style="margin:0">처음 넣는 시트라 비교할 지난 시트가 없어요. 이번엔 <b>기준만 저장</b>하고, 시트엔 단종인데 보드는 다른 상태인 상품은 아래에서 골라서 바꿀 수 있어요. 다음부터는 새로 단종된 것만 자동으로 체크돼요.</p>' : '')+
+      (R.fresh.length ? '<h3 style="margin:6px 0 0">새로 단종된 상품 '+R.fresh.length+'개 <small class="muted">· 체크된 것만 단종으로</small></h3><div class="dzl">'+R.fresh.map(x=>row(x, sel[x.b]!==false)).join('')+'</div>' : (R.first?'':'<p class="note" style="margin:0;color:var(--ok)">지난 시트 이후 새로 단종된 상품이 없어요.</p>'))+
+      (R.old.length ? '<details'+(R.first?' open':'')+'><summary class="note" style="cursor:pointer">시트엔 단종인데 보드는 다른 상태인 상품 '+R.old.length+'개 (기존 데이터 · 기본은 그대로 둠)</summary><div class="filters" style="margin:6px 0"><button class="btn sm ghost" data-act="dzOldAll">이 목록 모두 체크</button></div><div class="dzl">'+R.old.map(x=>row(x, sel[x.b]===true)).join('')+'</div></details>' : '')+
+      (R.undz.length ? '<p class="note" style="margin:0;color:var(--warn)">지난 시트엔 단종이었는데 이번엔 단종이 빠진 상품 '+R.undz.length+'개: '+R.undz.slice(0,8).map(p=>esc((p.n||p.en)+' '+p.opt)).join(', ')+(R.undz.length>8?' 외':'')+' (노출 상태는 그대로 둬요)</p>' : '')+
+      '<div class="filters"><button class="btn pri" data-act="dzApply">'+(()=>{ const k = R.fresh.filter(x=>sel[x.b]!==false).length + R.old.filter(x=>sel[x.b]===true).length; return k ? '선택한 '+k+'개 단종으로 + 시트 저장' : '시트만 저장 (바꿀 것 없음)'; })()+'</button></div>' : '')+
+    '</div></div>';
+  return h;
+}
+function dzRun(text, fileName){ if(!brandOk(text)) return; const r = dzParse(text); S.dzIn = r.err ? {fileName, text:fileName?'':text, err:r.err} : {fileName, text:fileName?'':text, res:r, sel:{}}; render(); }
+async function dzApply(){
+  if(!need('resv')) return; const X = S.dzIn; if(!X || !X.res) return; const R = X.res, sel = X.sel || {};
+  const bs = [...R.fresh.filter(x=>sel[x.b]!==false), ...R.old.filter(x=>sel[x.b]===true)].map(x=>x.b);
+  const at = new Date().toISOString();
+  const ok = await guardN(async()=>{
+    for(let i=0;i<bs.length;i+=20) await Promise.all(bs.slice(i,i+20).map(b=>{ const r = rvOf(b); const doc = {st:r.st, sale:r.sale, cmt:r.cmt, memo:r.memo, rounds:r.rounds, ch:r.ch||{}, sell:r.sell||{}, b}; Object.assign(doc, {st:'단종', at, by:MYID||''}); return DB.doc('resv/'+safeId(b)).set(doc); }));
+    const items = {}; R.dz.forEach(b=>{ items[b] = 1; });
+    await DB.doc('stock/dz').set({items, n:R.dz.length, file:X.fileName||'붙여넣기', at, by:MYID||''});
+    await writeLog('단종 확인 시트: 단종 '+R.dz.length+'개 저장'+(bs.length?' · 노출 상태 단종으로 '+bs.length+'개':''));
+    return 1; });
+  if(ok){ toast(bs.length ? bs.length+'개 상품을 단종으로 바꾸고 시트를 저장했어요' : '단종 시트를 저장했어요 (바꾼 상태 없음)'); S.dzIn = null; render(); }
 }
 function shopRun(text, fileName){ if(!brandOk(text)) return; const r = shopParse(text); const t = fileName ? '' : text; S.shopIn = r.err ? {fileName, text:t, err:r.err} : {fileName, text:t, res:r}; render(); }
 // ---------- 예약배송 일괄 입력 (담당자 · 카테고리 · 바코드 · N차 출고일/수량 · 판매상태) ----------
@@ -4121,6 +4179,9 @@ async function act(a, el){
     case 'offCheck': { const t = val('offT'); if(!t.trim()){ toast('바코드와 오프라인 재고를 붙여넣어 주세요'); break; } offRun(t, ''); break; }
     case 'offApply': await offApply(); break;
     case 'shopApply': await shopApply(); break;
+    case 'dzCheck': { const t = (document.getElementById('dzT')||{}).value||''; if(!t.trim()){ toast('단종 확인 시트를 붙여넣어 주세요'); break; } dzRun(t, ''); break; }
+    case 'dzApply': await dzApply(); break;
+    case 'dzOldAll': { const X = S.dzIn; if(X && X.res){ X.sel = X.sel || {}; X.res.old.forEach(x=>{ X.sel[x.b] = true; }); render(); } break; }
     case 'shopCheck': { const t = (document.getElementById('shopT')||{}).value||'';   /* trim 하면 첫 줄(지점명) 앞 빈 칸이 사라져 지점 이름이 밀림 */ if(!t.trim()){ toast('매장 재고 시트를 머리글까지 붙여넣어 주세요'); break; } shopRun(t, ''); break; }
     case 'rviRun': rviRun(val('rviT')); break;
     case 'rviApply': await rviApply(); break;
@@ -4501,6 +4562,8 @@ document.addEventListener('change', e => {
     else rvQuick(b, {st:v}, '노출 상태 '+(x.auto?'(자동) ':'')+x.st+' → '+v); }
   if(t.id==='rvsKind'){ S.rvs = {kind:t.value}; rvSalesModal(); }
   if(t.id==='rviFile' && t.files && t.files[0]){ const f = t.files[0]; const fr = new FileReader(); fr.onload = () => { const buf = fr.result; let text; try{ text = new TextDecoder('utf-8',{fatal:true}).decode(buf); }catch(e){ text = new TextDecoder('euc-kr').decode(buf); } text = text.replace(/^\ufeff/,''); const ta = document.getElementById('rviT'); if(ta) ta.value = text; rviRun(text); }; fr.readAsArrayBuffer(f); t.value=''; return; }
+  if(t.id==='dzFile' && t.files && t.files[0]){ const f = t.files[0]; readUpload(f, text=>dzRun(text, f.name)); t.value = ''; }
+  if(t.dataset && t.dataset.dz && S.dzIn){ S.dzIn.sel = S.dzIn.sel || {}; S.dzIn.sel[t.dataset.dz] = t.checked; const y = window.scrollY; render(); window.scrollTo(0, y); }
   if(t.id==='shopFile' && t.files && t.files[0]){ const f = t.files[0]; readUpload(f, text=>shopRun(text, f.name)); t.value = ''; }
   if(t.id==='offFile' && t.files && t.files[0]){
     const f = t.files[0]; const fr = new FileReader();
